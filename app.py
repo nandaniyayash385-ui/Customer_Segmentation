@@ -1,9 +1,9 @@
 
 import streamlit as st
 import pandas as pd
+import numpy as np
 import joblib
 from pathlib import Path
-
 
 # ==========================================
 # PAGE CONFIGURATION
@@ -15,7 +15,6 @@ st.set_page_config(
     layout="wide"
 )
 
-
 # ==========================================
 # PROJECT PATHS
 # ==========================================
@@ -23,18 +22,21 @@ st.set_page_config(
 BASE_DIR = Path(__file__).resolve().parent
 
 CSV_PATH = BASE_DIR / "Customer_Segments_Result.csv"
-
 MODEL_PATH = BASE_DIR / "models" / "kmeans_model.pkl"
-
 SCALER_PATH = BASE_DIR / "models" / "rfm_scaler.pkl"
 
+# ==========================================
+# CURRENCY SETTINGS
+# ==========================================
+
+currency_symbol = "£"
 
 # ==========================================
 # LOAD DATA, MODEL AND SCALER
 # ==========================================
 
 try:
-    df = pd.read_csv(CSV_PATH, index_col=0)
+    df = pd.read_csv(CSV_PATH)
 
     model = joblib.load(MODEL_PATH)
 
@@ -44,13 +46,23 @@ except FileNotFoundError as e:
     st.error(f"File not found: {e}")
     st.stop()
 
+except Exception as e:
+    st.error(f"Error loading files: {e}")
+    st.stop()
 
 # ==========================================
 # CUSTOMER SEGMENT MAPPING
 # ==========================================
 
-if "Cluster" not in df.columns or "Customer_Segments" not in df.columns:
-    st.error("Your result CSV must contain Cluster and Customer_Segments columns.")
+required_mapping_columns = [
+    "Cluster",
+    "Customer_Segments"
+]
+
+if not all(col in df.columns for col in required_mapping_columns):
+    st.error(
+        "Result CSV must contain Cluster and Customer_Segments columns."
+    )
     st.stop()
 
 segment_mapping = (
@@ -59,54 +71,64 @@ segment_mapping = (
     .to_dict()
 )
 
-
 # ==========================================
 # APP TITLE
 # ==========================================
 
-st.title("Customer Segmentation using K-Means")
+st.title("👥 Customer Segmentation using K-Means")
 
 st.write(
     "Enter new customer RFM data manually or upload a CSV file "
     "to predict customer segments using the trained K-Means model."
 )
 
+st.info(
+    "All monetary inputs are entered directly in GBP (£)."
+)
 
 # ==========================================
 # MANUAL CUSTOMER DATA INPUT
 # ==========================================
 
-st.header("Add New Customer Data Manually")
+st.header("📝 Add New Customer Data Manually")
 
 with st.form("manual_customer_form"):
 
     customer_id = st.number_input(
         "Customer ID",
         min_value=1,
+        value=1,
         step=1
     )
 
     recency = st.number_input(
         "Recency (Days)",
         min_value=0,
-        value=30
+        value=30,
+        step=1
     )
 
     frequency = st.number_input(
         "Frequency (Number of Purchases)",
         min_value=1,
-        value=5
+        value=5,
+        step=1
     )
 
     monetary = st.number_input(
-        "Monetary (Total Spending)",
+        f"Monetary (Total Spending {currency_symbol})",
         min_value=0.0,
-        value=1000.0,
-        step=100.0
+        value=500.0,
+        step=50.0
     )
 
-    submit = st.form_submit_button("Predict Customer Segment")
+    submit = st.form_submit_button(
+        "🔮 Predict Customer Segment"
+    )
 
+# ==========================================
+# MANUAL PREDICTION
+# ==========================================
 
 if submit:
 
@@ -116,31 +138,56 @@ if submit:
         "Monetary": [monetary]
     })
 
-    scaled_data = scaler.transform(new_customer)
+    try:
 
-    predicted_cluster = model.predict(scaled_data)[0]
+        log_data = np.log1p(new_customer)
+        scaled_data = scaler.transform(log_data)
 
-    predicted_segment = segment_mapping.get(
-        predicted_cluster,
-        "Unknown Segment"
-    )
+        predicted_cluster = model.predict(scaled_data)[0]
 
-    st.success("Customer Segment Prediction Completed!")
+        predicted_segment = segment_mapping.get(
+            predicted_cluster,
+            "Unknown Segment"
+        )
 
-    st.subheader("Prediction Result")
+        st.success("Customer Segment Prediction Completed!")
 
-    st.write(f"**Customer ID:** {customer_id}")
+        st.subheader("📊 Prediction Result")
 
-    st.write(f"**Recency:** {recency}")
+        col1, col2 = st.columns(2)
 
-    st.write(f"**Frequency:** {frequency}")
+        with col1:
+            st.metric(
+                "Customer ID",
+                customer_id
+            )
 
-    st.write(f"**Monetary:** {monetary}")
+            st.metric(
+                "Recency",
+                f"{recency} Days"
+            )
 
-    st.info(f"**Predicted Cluster:** {predicted_cluster}")
+        with col2:
+            st.metric(
+                "Frequency",
+                frequency
+            )
 
-    st.success(f"**Customer Segment:** {predicted_segment}")
+            st.metric(
+                "Monetary",
+                f"{currency_symbol}{monetary:,.2f}"
+            )
 
+        st.info(
+            f"Predicted Cluster: {predicted_cluster}"
+        )
+
+        st.success(
+            f"Customer Segment: {predicted_segment}"
+        )
+
+    except Exception as e:
+        st.error(f"Prediction error: {e}")
 
 # ==========================================
 # CSV FILE UPLOAD
@@ -148,10 +195,14 @@ if submit:
 
 st.divider()
 
-st.header("Upload CSV File")
+st.header("📂 Upload CSV File")
 
 st.write(
-    "Upload a CSV file containing Recency, Frequency, and Monetary columns."
+    "Upload a CSV containing Recency, Frequency, and Monetary columns."
+)
+
+st.caption(
+    "Monetary values in the uploaded file should be in GBP (£)."
 )
 
 uploaded_file = st.file_uploader(
@@ -159,6 +210,9 @@ uploaded_file = st.file_uploader(
     type=["csv"]
 )
 
+# ==========================================
+# CSV PREDICTION
+# ==========================================
 
 if uploaded_file is not None:
 
@@ -185,39 +239,78 @@ if uploaded_file is not None:
 
         else:
 
-            # Select RFM columns
-            rfm_data = new_data[required_columns]
-
-            # Scale new data using the saved scaler
-            scaled_data = scaler.transform(rfm_data)
-
-            # Predict clusters using saved K-Means model
-            new_data["Cluster"] = model.predict(scaled_data)
-
-            # Map clusters to customer segments
-            new_data["Customer_Segments"] = (
-                new_data["Cluster"].map(segment_mapping)
+            # Validate numeric values
+            rfm_data = new_data[required_columns].apply(
+                pd.to_numeric,
+                errors="coerce"
             )
 
-            st.success("CSV Prediction Completed!")
+            if rfm_data.isnull().any().any():
 
-            st.subheader("Predicted Customer Segments")
+                st.error(
+                    "RFM columns contain invalid or missing numeric values."
+                )
 
-            st.dataframe(
-                new_data,
-                use_container_width=True
-            )
+            elif (rfm_data < 0).any().any():
 
-            # Download prediction results
-            csv = new_data.to_csv(index=False).encode("utf-8")
+                st.error(
+                    "RFM values cannot be negative."
+                )
 
-            st.download_button(
-                label="Download Predicted CSV",
-                data=csv,
-                file_name="Predicted_Customer_Segments.csv",
-                mime="text/csv"
-            )
+            else:
+
+                # Log-transform and scale RFM data
+                log_data = np.log1p(rfm_data)
+                scaled_data = scaler.transform(log_data)
+
+                # Predict clusters
+                new_data["Cluster"] = model.predict(
+                    scaled_data
+                )
+
+                # Map customer segments
+                new_data["Customer_Segments"] = (
+                    new_data["Cluster"].map(segment_mapping)
+                )
+
+                st.success(
+                    "CSV Prediction Completed!"
+                )
+
+                st.subheader(
+                    "📊 Predicted Customer Segments"
+                )
+
+                st.dataframe(
+                    new_data,
+                    use_container_width=True
+                )
+
+                # Download results
+                csv_data = new_data.to_csv(
+                    index=False
+                ).encode("utf-8")
+
+                st.download_button(
+                    label="⬇️ Download Predicted CSV",
+                    data=csv_data,
+                    file_name="Predicted_Customer_Segments.csv",
+                    mime="text/csv"
+                )
 
     except Exception as e:
 
-        st.error(f"Error processing CSV file: {e}")
+        st.error(
+            f"Error processing CSV file: {e}"
+        )
+
+# ==========================================
+# FOOTER
+# ==========================================
+
+st.divider()
+
+st.caption(
+    "Customer Segmentation | Machine Learning Project | "
+    "K-Means Clustering"
+)
